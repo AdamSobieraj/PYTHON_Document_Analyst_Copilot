@@ -139,7 +139,7 @@ jobs:
         run: docker build -t iso-insight-api:ci .
 
       - name: Trivy vulnerability scan
-        uses: aquasecurity/trivy-action@0.36.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: iso-insight-api:ci
           format: sarif
