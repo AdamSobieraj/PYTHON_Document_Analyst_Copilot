@@ -116,6 +116,11 @@ class Settings(BaseSettings):
     # Retry budget for transient LLM failures (429/5xx/timeouts), with backoff.
     llm_max_retries: int = 3
 
+    # --- API rate limiting (per caller IP, on POST /agent/query) ---
+    # At most ``api_rate_limit`` accepted submissions per window; excess is 429.
+    api_rate_limit: int = 60
+    api_rate_window_seconds: float = 3600.0
+
     # --- Langfuse tracing (optional; NoOp when keys are empty or SDK missing) ---
     langfuse_host: str = ""
     langfuse_public_key: str = ""

@@ -15,9 +15,10 @@ import logging
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, FastAPI, HTTPException
+from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from iso_insight.api.rate_limit import SlidingWindowLimiter
 from iso_insight.bootstrap import build_context, build_task_queue
 from iso_insight.config import get_settings
 from iso_insight.exceptions import QueueError, TransientQueueError
@@ -52,6 +53,13 @@ _queue = build_task_queue(_settings, api_mode=True)
 # at the boundary, so the domain module stays tracing-free.
 _run_guard = _context.tracing.observe(name="agent.input_guard")(input_guardrails)
 
+# Boundary guard: per-IP sliding window on query submissions (429 on excess).
+_rate_limiter = SlidingWindowLimiter(
+    limit=_settings.api_rate_limit,
+    window_seconds=_settings.api_rate_window_seconds,
+)
+RATE_LIMITED_DETAIL = "Limit zapytań przekroczony. Spróbuj później."
+
 # Single source of truth: the installed iso-insight version (no drift between
 # the API banner and the version block stored with every result).
 api = FastAPI(title="ISO Insight API", version=pipeline_version())
@@ -59,11 +67,15 @@ router = APIRouter(prefix="/agent")
 
 
 @router.post("/query", response_model=SubmitResponse, status_code=202)
-def submit_query(payload: QueryRequest) -> SubmitResponse:
-    """Run input guardrails, then queue the analysis (202 Accepted).
+def submit_query(payload: QueryRequest, request: Request) -> SubmitResponse:
+    """Rate-limit, run input guardrails, then queue the analysis (202 Accepted).
 
     Never logs the query itself (privacy rule) — only the task id.
     """
+    client_ip = request.client.host if request.client else "unknown"
+    if not _rate_limiter.allow(client_ip):
+        logger.warning("Rate limit exceeded for %s", client_ip)
+        raise HTTPException(status_code=429, detail=RATE_LIMITED_DETAIL)
     guard_state = _run_guard({"query": payload.query})
     if guard_state.get("blocked"):
         raise HTTPException(
