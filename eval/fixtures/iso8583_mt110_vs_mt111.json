@@ -1,0 +1,12 @@
+{
+  "id": "iso8583_mt110_vs_mt111",
+  "query": "Czym różni się komunikat MT 110 od MT 111 w standardzie ISO 8583 i kiedy stosuje się każdy z nich?",
+  "user_id": "eval-user",
+  "permissions": ["read"],
+  "expect": {
+    "audit_status": ["ok", "high_confidence"],
+    "min_sources": 1,
+    "source_types": ["rag_iso8583"],
+    "must_mention": ["110", "111"]
+  }
+}

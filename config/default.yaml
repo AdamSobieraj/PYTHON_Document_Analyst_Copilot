@@ -25,3 +25,9 @@ workflow:
 # stays in .env — APP__RETRIEVAL__TOP_K overrides this key).
 retrieval:
   top_k: 5
+
+# Accuracy eval (eval/run_eval.py): per-fixture wall-clock budget; a
+# fixture over it is marked failed (timeout). APP__EVAL__TIMEOUT_SECONDS
+# overrides this key.
+eval:
+  timeout_seconds: 900

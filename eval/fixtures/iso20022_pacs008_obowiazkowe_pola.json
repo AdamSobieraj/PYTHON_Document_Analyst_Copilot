@@ -1,0 +1,12 @@
+{
+  "id": "iso20022_pacs008_obowiazkowe_pola",
+  "query": "Jakie pola są obowiązkowe w wiadomości pacs.008.001.02 w przypadku krajowego przelewu w EUR?",
+  "user_id": "eval-user",
+  "permissions": ["read"],
+  "expect": {
+    "audit_status": ["ok", "high_confidence"],
+    "min_sources": 1,
+    "source_types": ["rag_iso20022"],
+    "must_mention": ["pacs.008"]
+  }
+}
