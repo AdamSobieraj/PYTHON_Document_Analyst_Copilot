@@ -113,7 +113,9 @@ class Settings(BaseSettings):
     llm_temperature: float = 0.1
     # Empty string means "do not send max_tokens" (model default applies).
     llm_max_tokens: str = ""
-    # Retry budget for transient LLM failures (429/5xx/timeouts), with backoff.
+    # Retry budget for transient LLM failures (429/5xx/timeouts), with
+    # backoff: the number of retries *after* the first attempt (3 means up
+    # to 4 attempts in total).
     llm_max_retries: int = 3
 
     # --- API rate limiting (per caller IP, on POST /agent/query) ---

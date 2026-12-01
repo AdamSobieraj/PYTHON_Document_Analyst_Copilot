@@ -17,6 +17,16 @@ from iso_insight.exceptions import TransientError
 Sleep = Callable[[float], Awaitable[None]]
 
 
+def backoff_delay(attempt: int, *, base_delay: float = 0.5, max_delay: float = 30.0) -> float:
+    """Jittered exponential delay before retry number ``attempt`` (0-based).
+
+    The single source of the backoff formula: ``retry_transient`` and the
+    one-shot MCP reconnect both draw their delays from here.
+    """
+    # float(): mypy types the ``**`` result as Any, and the return is a float.
+    return float(min(max_delay, base_delay * (2**attempt)) * random.random())
+
+
 async def retry_transient[T](
     func: Callable[[], Awaitable[T]],
     *,
@@ -42,6 +52,6 @@ async def retry_transient[T](
         except TransientError:
             if attempt >= max_attempts - 1:
                 raise
-            delay = min(max_delay, base_delay * (2**attempt)) * random.random()
+            delay = backoff_delay(attempt, base_delay=base_delay, max_delay=max_delay)
             attempt += 1
             await sleep(delay)

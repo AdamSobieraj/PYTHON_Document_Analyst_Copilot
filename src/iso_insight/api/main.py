@@ -5,8 +5,10 @@ either run pure logic (input guardrails) or submit/poll tasks through
 the :class:`TaskQueue` port. The worker task is referenced by *name*
 (the layers may not import each other).
 
-Run locally: ``python -m iso_insight.api.main`` (scale uvicorn workers
-freely — the API only submits tasks; the graph runs in the worker).
+Run locally: ``python -m iso_insight.api.main``. The API only submits
+tasks (the graph runs in the worker), so uvicorn workers scale for
+throughput — but the rate limit is an in-memory sliding window *per
+worker*: N workers ≈ N × the configured limit per client IP.
 """
 
 from __future__ import annotations
@@ -121,7 +123,16 @@ def get_task(task_id: str) -> TaskStatusResponse:
 
     status = _STATUS_MAP.get(state.state, state.state)
 
-    if state.state == "SUCCESS" and state.result is not None:
+    if state.state == "SUCCESS":
+        if state.result is None:
+            # The queue adapter maps non-dict payloads to None: a finished
+            # task with no renderable result is malformed (a stale task, a
+            # backend hiccup) — report it, never a silent empty success.
+            logger.error("Task %s finished SUCCESS without a result payload", task_id)
+            raise HTTPException(
+                status_code=500,
+                detail="Wynik zadania jest nieprawidłowy. Sprawdź logi workera.",
+            )
         try:
             result = QueryResult(**state.result)
         except (ValueError, TypeError):
@@ -130,7 +141,11 @@ def get_task(task_id: str) -> TaskStatusResponse:
                 status_code=500,
                 detail="Wynik zadania jest nieprawidłowy. Sprawdź logi workera.",
             ) from None
-        return TaskStatusResponse(task_id=task_id, status=status, result=result)
+        # thread_id is repeated at the top level: it is the continuation
+        # handle for multi-turn conversations.
+        return TaskStatusResponse(
+            task_id=task_id, status=status, result=result, thread_id=result.thread_id
+        )
 
     if state.state == "FAILURE":
         return TaskStatusResponse(

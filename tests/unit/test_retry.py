@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 import pytest
 
 from iso_insight.exceptions import TransientError
-from iso_insight.pipeline.retry import retry_transient
+from iso_insight.pipeline.retry import backoff_delay, retry_transient
 
 Sleep = Callable[[float], Awaitable[None]]
 
@@ -80,6 +80,18 @@ async def test_non_transient_error_propagates_immediately() -> None:
         await retry_transient(permanent, sleep=_recording_sleep(sleeps))
     assert calls == 1
     assert sleeps == []
+
+
+def test_backoff_delay_is_jittered_within_the_exponential_cap() -> None:
+    # The shared formula behind retry_transient and the MCP one-shot retry:
+    # uniform in [0, min(max_delay, base_delay * 2**attempt)].
+    for attempt in range(6):
+        cap = min(30.0, 0.5 * 2**attempt)
+        for _ in range(100):
+            delay = backoff_delay(attempt)
+            assert 0.0 <= delay <= cap
+    assert backoff_delay(100) <= 30.0  # the cap never grows past max_delay
+    assert backoff_delay(0, base_delay=1.0, max_delay=4.0) <= 4.0  # custom bounds are honored
 
 
 async def test_delay_is_capped_with_full_jitter() -> None:

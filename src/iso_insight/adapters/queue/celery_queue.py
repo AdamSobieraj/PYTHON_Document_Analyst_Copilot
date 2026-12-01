@@ -118,6 +118,7 @@ class CeleryTaskQueue(TaskQueue):
                 statuses[worker_addr] = ToolStatus(
                     connected=list(payload.get("connected", [])),
                     startup_errors=list(payload.get("startup_errors", [])),
+                    degraded=dict(payload.get("degraded", {})),
                 )
         if not statuses:
             raise QueueError("Brak aktywnego workera.")

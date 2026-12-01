@@ -21,6 +21,7 @@ from typing import Any
 
 from iso_insight.config import Settings
 from iso_insight.exceptions import ToolCallError, TransientToolCallError
+from iso_insight.pipeline.retry import backoff_delay
 from iso_insight.ports.metrics import Metrics
 from iso_insight.ports.tools import ToolGateway
 from iso_insight.schemas.mcp import MCPServerConfig, ToolStatus
@@ -285,6 +286,9 @@ class MCPToolGateway(ToolGateway):
                         f"Timeout wywołania narzędzia: {server}/{tool}"
                     ) from exc
                 session = await self._recover(server, cfg, f"timeout wywołania ({timeout}s)")
+                # Backoff + jitter before the single retry (CLAUDE.md) — an
+                # immediate retry lands in the same outage window.
+                await asyncio.sleep(backoff_delay(0))
                 continue
             except Exception as exc:
                 # The workflow degrades to "no sources" on any tool failure — a single
@@ -295,6 +299,9 @@ class MCPToolGateway(ToolGateway):
                         f"Wywołanie narzędzia niepowodzone: {server}/{tool}: {exc}"
                     ) from exc
                 session = await self._recover(server, cfg, str(exc))
+                # Backoff + jitter before the single retry (CLAUDE.md) — an
+                # immediate retry lands in the same outage window.
+                await asyncio.sleep(backoff_delay(0))
                 continue
             if _result_field(result, "isError", "is_error"):
                 raise ToolCallError(f"Narzędzie zwróciło błąd: {server}/{tool}")

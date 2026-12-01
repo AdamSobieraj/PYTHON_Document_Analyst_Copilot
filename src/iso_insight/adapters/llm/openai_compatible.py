@@ -98,9 +98,11 @@ class OpenAICompatibleLLM(LLMClient):
         self, messages: Sequence[LLMMessage], temperature: float | None
     ) -> tuple[str, dict[str, int] | None]:
         """One chat round with retries, then generation details for tracing."""
+        # LLM_MAX_RETRIES counts retries *after* the first attempt, so the
+        # total attempt budget is N + 1.
         text, usage = await retry_transient(
             lambda: self._chat_http(messages, temperature),
-            max_attempts=self._settings.llm_max_retries,
+            max_attempts=self._settings.llm_max_retries + 1,
         )
         max_tokens = self._settings.llm_max_tokens
         model_parameters: dict[str, Any] = {

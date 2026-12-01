@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+import iso_insight.adapters.tools.mcp as mcp_mod
 from iso_insight.adapters.tools.mcp import MCPToolGateway
 from iso_insight.config import Settings
 from iso_insight.exceptions import ToolCallError, TransientToolCallError
@@ -88,6 +89,28 @@ async def test_dead_session_reconnects_and_retries(
     assert good.calls == 1
     assert fake.attempts == ["rag_default"]  # exactly one reconnect
     assert gateway.status().degraded == {}
+
+
+async def test_retry_waits_with_backoff_before_second_attempt(
+    gateway: MCPToolGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # CLAUDE.md: transient failures retry with backoff + jitter — an
+    # immediate second attempt lands in the same outage window.
+    dead = _StubSession([RuntimeError("connection closed")])
+    good = _StubSession([_payload()])
+    gateway._sessions["rag_default"] = dead
+    monkeypatch.setattr(gateway, "_try_start", _FakeStart(gateway, good))
+    delays: list[int] = []
+
+    def _record_backoff(attempt: int, *, base_delay: float = 0.5, max_delay: float = 30.0) -> float:
+        delays.append(attempt)
+        return 0.0  # no real waiting in the test
+
+    monkeypatch.setattr(mcp_mod, "backoff_delay", _record_backoff)
+    result = await gateway.call("rag_default", "rag_search", {"query": "x"})
+    assert result is not None
+    assert good.calls == 1
+    assert delays == [0]  # exactly one jittered backoff before the single retry
 
 
 async def test_persistent_failure_raises_after_one_retry(
