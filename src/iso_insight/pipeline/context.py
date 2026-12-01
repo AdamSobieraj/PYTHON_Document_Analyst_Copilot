@@ -9,6 +9,9 @@ constructs clients itself.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
+
+from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from iso_insight.config import Settings
 from iso_insight.ports.llm import LLMClient
@@ -24,3 +27,6 @@ class PipelineContext:
     llm: LLMClient
     tools: ToolGateway
     tracing: Tracing
+    # Thread-state saver; None = the workflow falls back to a per-process
+    # MemorySaver (API process, unit tests).
+    checkpointer: BaseCheckpointSaver[Any] | None = None

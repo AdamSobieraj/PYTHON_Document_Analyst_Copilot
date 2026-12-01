@@ -5,8 +5,8 @@ either run pure logic (input guardrails) or submit/poll tasks through
 the :class:`TaskQueue` port. The worker task is referenced by *name*
 (the layers may not import each other).
 
-Run locally with a single uvicorn worker (the checkpointer is
-per-process): ``python -m iso_insight.api.main``.
+Run locally: ``python -m iso_insight.api.main`` (scale uvicorn workers
+freely — the API only submits tasks; the graph runs in the worker).
 """
 
 from __future__ import annotations

@@ -3,8 +3,9 @@
 The graph is stateless with respect to construction: :func:`build_workflow`
 takes a :class:`PipelineContext` and returns a freshly compiled graph, so
 each worker process compiles its own and the API process never needs to.
-No module-level singleton — the checkpointer is per-process by design
-(MemorySaver), which is why the API runs with a single uvicorn worker.
+No module-level singleton — the checkpointer comes from the context
+(a persistent one, built by the composition root, or a per-process
+MemorySaver fallback when none was injected).
 """
 
 from __future__ import annotations
@@ -65,8 +66,10 @@ def build_workflow(ctx: PipelineContext) -> Any:
     graph.add_edge("final_answer", END)
     graph.add_edge("escalate", END)
 
-    try:
+    checkpointer = ctx.checkpointer
+    if checkpointer is None:
+        # No saver injected (API process, tests): per-process state only.
         from langgraph.checkpoint.memory import MemorySaver
-    except ImportError:  # older langgraph: no checkpointer, no thread persistence
-        return graph.compile()
-    return graph.compile(checkpointer=MemorySaver())
+
+        checkpointer = MemorySaver()
+    return graph.compile(checkpointer=checkpointer)

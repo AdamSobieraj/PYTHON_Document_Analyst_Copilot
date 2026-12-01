@@ -63,7 +63,9 @@ def _ensure_ready() -> PipelineContext:
     global _ctx, _graph, _mcp_started
     ctx = _ctx
     if ctx is None:
-        ctx = build_context()
+        # with_checkpointer: thread state persists across worker restarts
+        # (CHECKPOINT_BACKEND, default memory) — CLAUDE.md shared state.
+        ctx = build_context(with_checkpointer=True)
         _ctx = ctx
     if not _mcp_started:
         _run_async(ctx.tools.start())

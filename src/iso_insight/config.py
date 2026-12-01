@@ -136,6 +136,15 @@ class Settings(BaseSettings):
     celery_task_soft_time_limit: int = 2400
     celery_task_time_limit: int = 2700
 
+    # --- checkpoint storage (workflow thread state) ---
+    # memory: per-process only (state lost on worker restart) — default
+    # redis:  shared across workers, survives restarts
+    checkpoint_backend: str = "memory"
+    # Empty = reuse CELERY_BROKER_URL (no extra service).
+    checkpoint_url: str = ""
+    # Checkpoint TTL in minutes, refreshed on read (bounds Redis growth).
+    checkpoint_ttl_minutes: int = 1440
+
     _mcp_servers: dict[str, MCPServerConfig] = PrivateAttr()
 
     def __init__(self, **data: Any) -> None:

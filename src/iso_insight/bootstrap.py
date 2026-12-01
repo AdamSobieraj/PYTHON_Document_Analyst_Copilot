@@ -21,6 +21,7 @@ from iso_insight.adapters.tools.mcp import MCPToolGateway
 from iso_insight.adapters.tracing.langfuse import LangfuseTracing
 from iso_insight.adapters.tracing.noop import NoOpTracing
 from iso_insight.config import Settings, get_settings
+from iso_insight.pipeline.checkpoint import build_checkpointer
 from iso_insight.pipeline.context import PipelineContext
 from iso_insight.ports.llm import LLMClient
 from iso_insight.ports.queue import TaskQueue
@@ -49,15 +50,25 @@ def build_tools(settings: Settings) -> ToolGateway:
     return MCPToolGateway(settings)
 
 
-def build_context(settings: Settings | None = None) -> PipelineContext:
-    """Assemble every port the pipeline needs, from (cached) settings."""
+def build_context(
+    settings: Settings | None = None, *, with_checkpointer: bool = False
+) -> PipelineContext:
+    """Assemble every port the pipeline needs, from (cached) settings.
+
+    ``with_checkpointer=True`` additionally builds the thread-state saver
+    (``CHECKPOINT_BACKEND``). The worker enables it; the API process does
+    not — the redis saver connects eagerly at construction and the API
+    must start without a broker (smoke test).
+    """
     settings = settings or get_settings()
     tracing = build_tracing(settings)
+    checkpointer = build_checkpointer(settings) if with_checkpointer else None
     return PipelineContext(
         settings=settings,
         llm=build_llm(settings, tracing),
         tools=build_tools(settings),
         tracing=tracing,
+        checkpointer=checkpointer,
     )
 
 

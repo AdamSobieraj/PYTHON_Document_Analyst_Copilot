@@ -128,6 +128,8 @@ services:
       # Celery broker/backend on the compose network (overrides .env)
       CELERY_BROKER_URL: "redis://redis-broker:6379/0"
       CELERY_RESULT_BACKEND: "redis://redis-broker:6379/0"
+      # Thread state survives worker restarts (reuses the broker redis)
+      CHECKPOINT_BACKEND: "redis"
     # One worker process: each task is a full multi-LLM analysis run with its
     # own MCP sessions — the upstream services are the bottleneck, not CPU.
     command: ["celery", "-A", "iso_insight.workers.tasks", "worker", "--loglevel=info", "--pool=prefork", "-c", "1"]
