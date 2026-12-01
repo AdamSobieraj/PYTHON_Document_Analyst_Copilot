@@ -32,6 +32,11 @@ jobs:
         with:
           enable-cache: true
 
+      # The image is built from uv.lock (Dockerfile: uv sync --frozen) and
+      # pip-audit audits it — a stale lock must not pass the gate.
+      - name: Verify lockfile is in sync
+        run: uv lock --check
+
       - run: make check
 
   # Real-infra tests (CLAUDE.md): real broker from docker compose + one real
@@ -104,6 +109,9 @@ jobs:
     name: code scan (semgrep)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Fork PRs run with a read-only GITHUB_TOKEN, so the SARIF upload can
+    # never succeed there — scan only where findings can be reported.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@v7
 
@@ -132,6 +140,9 @@ jobs:
     name: image scan (trivy)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Fork PRs run with a read-only GITHUB_TOKEN, so the SARIF upload can
+    # never succeed there — scan only where findings can be reported.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@v7
 
@@ -154,3 +165,36 @@ jobs:
         with:
           sarif_file: trivy.sarif
           category: trivy-image
+
+  # The scan sees the image; this job RUNS it: catches import-time crashes,
+  # a broken CMD or a runtime dep the lock forgot. No broker is started here,
+  # so /health is expected to answer 503 (degraded) — any HTTP response
+  # proves the server booted; no response means the image is broken.
+  smoke:
+    name: image smoke test (boot + /health)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build image
+        run: docker build -t iso-insight-api:ci .
+
+      - name: Start container
+        run: docker run -d --name api-smoke -p 127.0.0.1:8000:8000 iso-insight-api:ci
+
+      - name: Wait for /health to answer
+        run: |
+          code=""
+          for _ in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/health || true)
+            if [ "$code" = "200" ] || [ "$code" = "503" ]; then exit 0; fi
+            sleep 2
+          done
+          docker logs api-smoke
+          echo "::error::/health never answered (last HTTP code: ${code:-none})"
+          exit 1
+
+      - name: Stop container
+        if: always()
+        run: docker stop -t 5 api-smoke || true
