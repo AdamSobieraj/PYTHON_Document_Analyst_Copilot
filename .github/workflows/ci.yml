@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Quality gate per CLAUDE.md: lint + types + import contracts + unit/contract
+  # tests. No infrastructure required.
+  check:
+    name: make check (lint + types + contracts + tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - run: make check
+
+  # Real-infra tests (CLAUDE.md): real broker from docker compose + one real
+  # Celery worker roundtrip. Only the broker is started — the test drives its
+  # own worker process, and the api/worker/Langfuse services (which need .env)
+  # are not involved. The broker publishes on 127.0.0.1:6380, which matches
+  # the default CELERY_BROKER_URL in src/iso_insight/config.py, so no .env is
+  # required.
+  integration:
+    name: integration (compose broker + real worker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Start test broker (compose)
+        run: docker compose up -d redis-broker
+
+      - name: Wait for broker health
+        run: |
+          for _ in $(seq 1 30); do
+            state=$(docker inspect --format '{{.State.Health.Status}}' iso-insight-redis-broker 2>/dev/null || echo starting)
+            if [ "$state" = "healthy" ]; then exit 0; fi
+            sleep 2
+          done
+          docker logs iso-insight-redis-broker
+          echo "::error::redis-broker not healthy in 60s"
+          exit 1
+
+      - run: make test-integration
+
+      - name: Broker logs on failure
+        if: failure()
+        run: docker logs iso-insight-redis-broker
