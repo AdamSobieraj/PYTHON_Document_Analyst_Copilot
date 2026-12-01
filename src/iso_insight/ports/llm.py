@@ -41,3 +41,11 @@ class LLMClient(ABC):
         temperature: float | None = None,
     ) -> Any:
         """A chat call whose reply must be JSON; parsed (dict/list) and returned."""
+
+    @abstractmethod
+    async def close(self) -> None:
+        """Release client resources (e.g. the HTTP client) at process teardown.
+
+        The owning process (worker) calls it on shutdown; adapters without
+        held resources implement it as a no-op.
+        """

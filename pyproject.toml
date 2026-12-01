@@ -153,8 +153,14 @@ forbidden_modules = [
 # "protected" (direct imports only): the worker must import the pipeline
 # module that builds the graph to run it (separate prefork process), so a
 # transitive ban (type "forbidden") is unsatisfiable. The real rule is that
-# no package outside pipeline writes code against the langgraph API.
+# no package outside pipeline + the checkpoint adapter writes code against
+# the langgraph API (the adapter only selects concrete savers).
+# Note: import-linter cannot name subpackages of external packages, so
+# "pipeline may import langgraph's checkpoint interface but not the redis
+# binding (langgraph.checkpoint.redis — an infra client)" is enforced by
+# this contract's scoping + review: pipeline/checkpoint.py only imports
+# langgraph.checkpoint.base.
 name = "langgraph (orchestration engine) is only used in pipeline"
 type = "protected"
 protected_modules = ["langgraph"]
-allowed_importers = ["iso_insight.pipeline"]
+allowed_importers = ["iso_insight.pipeline", "iso_insight.adapters.checkpoint"]

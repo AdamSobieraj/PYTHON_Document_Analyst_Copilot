@@ -14,10 +14,11 @@ from typing import Any, cast
 import pytest
 from langgraph.checkpoint.redis import AsyncRedisSaver
 
+from iso_insight.adapters.checkpoint.savers import build_checkpointer
 from iso_insight.adapters.queue.celery_queue import CeleryTaskQueue, build_celery_app
 from iso_insight.adapters.tracing.noop import NoOpTracing
 from iso_insight.config import Settings
-from iso_insight.pipeline.checkpoint import build_checkpointer, ensure_checkpointer_ready
+from iso_insight.pipeline.checkpoint import ensure_checkpointer_ready
 from iso_insight.pipeline.context import PipelineContext
 from iso_insight.pipeline.stages import RECURSION_LIMIT, build_workflow
 from iso_insight.schemas.workflow import WorkflowState

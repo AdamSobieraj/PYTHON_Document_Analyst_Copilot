@@ -226,6 +226,11 @@ def _teardown(**kwargs: Any) -> None:
             _run_async(close_checkpointer(ctx.checkpointer))
         except Exception:
             logger.debug("Checkpointer close failed", exc_info=True)
+        # Release the LLM's HTTP client (no-op for adapters without one).
+        try:
+            _run_async(ctx.llm.close())
+        except Exception:
+            logger.debug("LLM close failed", exc_info=True)
         _ctx = None
     _graph = None
     if _loop is not None:

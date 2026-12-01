@@ -29,12 +29,18 @@ class FakeTaskQueue(TaskQueue):
         self._counter += 1
         task_id = f"fake-task-{self._counter}"
         self.submitted.append({"task_name": task_name, "kwargs": dict(kwargs), "task_id": task_id})
+        # The real adapter seeds a PENDING result-backend record at submit
+        # time — a just-queued task is *known*, unlike an unknown/expired id.
+        self.states[task_id] = TaskState(state="PENDING")
         return task_id
 
     def task_state(self, task_id: str) -> TaskState:
         if self.broker_down:
             raise TransientQueueError("Backend wyników niedostępny: fake")
-        return self.states.get(task_id) or TaskState(state="PENDING")
+        state = self.states.get(task_id)
+        if state is None:
+            return TaskState(state="PENDING", known=False)
+        return state
 
     def health(self) -> QueueHealth:
         return QueueHealth(

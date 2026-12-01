@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from celery import Celery
 
+from iso_insight.adapters.checkpoint.savers import build_checkpointer
 from iso_insight.adapters.llm.openai_compatible import OpenAICompatibleLLM
 from iso_insight.adapters.metrics.noop import NoOpMetrics
 from iso_insight.adapters.metrics.prometheus import PrometheusMetrics
@@ -23,7 +24,6 @@ from iso_insight.adapters.tools.mcp import MCPToolGateway
 from iso_insight.adapters.tracing.langfuse import LangfuseTracing
 from iso_insight.adapters.tracing.noop import NoOpTracing
 from iso_insight.config import Settings, get_settings
-from iso_insight.pipeline.checkpoint import build_checkpointer
 from iso_insight.pipeline.context import PipelineContext
 from iso_insight.ports.llm import LLMClient
 from iso_insight.ports.metrics import Metrics

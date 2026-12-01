@@ -1,4 +1,4 @@
-"""Unit: checkpointer factory — backend selection, lifecycle helpers, context default.
+"""Unit: checkpointer factory (adapters) + lifecycle helpers (pipeline).
 
 The redis path is covered in tests/integration (needs the compose broker);
 here only the selection + lifecycle-helper logic, which must not touch
@@ -13,13 +13,10 @@ import pytest
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import MemorySaver
 
+from iso_insight.adapters.checkpoint.savers import build_checkpointer
 from iso_insight.bootstrap import build_context
 from iso_insight.config import Settings
-from iso_insight.pipeline.checkpoint import (
-    build_checkpointer,
-    close_checkpointer,
-    ensure_checkpointer_ready,
-)
+from iso_insight.pipeline.checkpoint import close_checkpointer, ensure_checkpointer_ready
 from iso_insight.pipeline.context import PipelineContext
 from tests.fakes.llm import FakeLLM
 from tests.fakes.tools import FakeToolGateway

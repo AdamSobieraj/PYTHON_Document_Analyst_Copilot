@@ -72,6 +72,15 @@ def test_normalize_sources_maps_heterogeneous_items() -> None:
     }
 
 
+def test_normalize_sources_keeps_an_explicit_zero_score() -> None:
+    # A legitimate 0.0 score is a value, not "missing": the fallback to
+    # "relevance" must not kick in for it.
+    payload = {"results": [{"quote": "cytat", "score": 0.0, "relevance": 0.8}]}
+    assert _normalize_sources(payload, "rag")[0]["score"] == 0.0
+    payload = {"results": [{"quote": "cytat", "score": 0.0}]}
+    assert _normalize_sources(payload, "rag")[0]["score"] == 0.0
+
+
 def test_normalize_sources_payload_shape_fallbacks() -> None:
     # List payload, "items" key, plain dict with a quote.
     assert _normalize_sources(["a", "b"], "rag")[0]["quote"] == "a"

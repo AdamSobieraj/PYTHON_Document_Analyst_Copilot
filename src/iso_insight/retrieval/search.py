@@ -81,7 +81,12 @@ def _normalize_sources(payload: Any, source_type: str) -> list[SourceRef]:
                 "url": _to_optional_str(item.get("url") or item.get("link")),
                 "section": _to_optional_str(item.get("section") or item.get("path")),
                 "quote": quote,
-                "score": _to_float(item.get("score") or item.get("relevance") or 0.0),
+                # First *present* key, not first truthy: a legitimate 0.0
+                # score is a value, not "missing" (fall through to
+                # "relevance" only when "score" is absent/None).
+                "score": _to_float(
+                    item.get("score") if item.get("score") is not None else item.get("relevance")
+                ),
             }
         )
     return sources

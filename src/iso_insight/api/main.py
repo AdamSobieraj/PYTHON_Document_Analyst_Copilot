@@ -121,6 +121,11 @@ def get_task(task_id: str) -> TaskStatusResponse:
     except TransientQueueError:
         raise HTTPException(status_code=503, detail=BROKER_DOWN_DETAIL) from None
 
+    if state.state == "PENDING" and not state.known:
+        # No record in the result backend: the id was never submitted or
+        # its record has expired — a 404, not an eternal QUEUED.
+        raise HTTPException(status_code=404, detail="Nieznane zadanie.")
+
     status = _STATUS_MAP.get(state.state, state.state)
 
     if state.state == "SUCCESS":

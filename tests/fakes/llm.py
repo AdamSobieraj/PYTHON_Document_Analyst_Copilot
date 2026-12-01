@@ -112,3 +112,6 @@ class FakeLLM(LLMClient):
         if isinstance(response, Exception):
             raise response
         return response
+
+    async def close(self) -> None:
+        """No-op: the fake holds no client resources."""

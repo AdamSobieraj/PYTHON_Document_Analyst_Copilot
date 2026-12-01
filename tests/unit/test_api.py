@@ -77,9 +77,21 @@ def test_failure_carries_the_error_text(api_env: tuple[TestClient, FakeTaskQueue
     assert body["result"] is None
 
 
-def test_unknown_task_reports_queued(api_env: tuple[TestClient, FakeTaskQueue]) -> None:
+def test_unknown_task_is_a_404(api_env: tuple[TestClient, FakeTaskQueue]) -> None:
+    # No record in the result backend (id never submitted, or the record
+    # expired) is a 404 — not an eternal QUEUED the client polls forever.
     client, _ = api_env
-    body = client.get("/agent/tasks/never-submitted").json()
+    response = client.get("/agent/tasks/never-submitted")
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Nieznane zadanie."
+
+
+def test_freshly_submitted_task_reports_queued(api_env: tuple[TestClient, FakeTaskQueue]) -> None:
+    # A just-queued task has a record (the submit-time seed) → 200 QUEUED,
+    # never a 404.
+    client, queue = api_env
+    task_id = queue.submit("iso_insight.run_query", kwargs={"query": "q"})
+    body = client.get(f"/agent/tasks/{task_id}").json()
     assert body["status"] == "QUEUED"
     assert body["result"] is None
     assert body["thread_id"] is None

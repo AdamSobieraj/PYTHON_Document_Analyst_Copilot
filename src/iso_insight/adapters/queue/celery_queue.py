@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any
+from uuid import uuid4
 
 from celery import Celery
 from celery.result import AsyncResult
@@ -61,17 +62,32 @@ class CeleryTaskQueue(TaskQueue):
 
     def submit(self, task_name: str, *, kwargs: dict[str, Any]) -> str:
         """Publish a task by name and return its task id (202-style submit)."""
+        task_id = uuid4().hex
         try:
-            result = self._app.send_task(task_name, kwargs=kwargs)
+            # Seed a PENDING record *before* publishing: the backend
+            # fabricates a PENDING meta for ids it has never seen, so
+            # without the marker "just queued" and "unknown/expired id"
+            # would be indistinguishable (task_state answers known=False
+            # for the latter). Written before the publish, the seed can
+            # never clobber a real state — the worker's STARTED/SUCCESS
+            # writes overwrite the key after pickup.
+            self._app.backend.store_result(task_id, None, "PENDING")
+            self._app.send_task(task_name, kwargs=kwargs, task_id=task_id)
         except Exception as exc:
             raise TransientQueueError(f"Broker niedostępny: {exc.__class__.__name__}") from exc
-        return str(result.id)
+        return task_id
 
     def task_state(self, task_id: str) -> TaskState:
         """Poll one task: PENDING/STARTED/... plus the parsed result or error text."""
         try:
             async_result = AsyncResult(task_id, app=self._app)
             state = async_result.state
+            # A stored record always carries its task_id; the meta the
+            # backend fabricates for an unknown/expired id (PENDING with
+            # no record) does not — the only place known=False comes from.
+            # AsyncResult.info is the *result*, not the meta, so the raw
+            # meta is read from the backend.
+            known = self._app.backend.get_task_meta(task_id).get("task_id") is not None
         except Exception as exc:
             raise TransientQueueError(
                 f"Backend wyników niedostępny: {exc.__class__.__name__}"
@@ -82,7 +98,7 @@ class CeleryTaskQueue(TaskQueue):
         if state == "FAILURE":
             error = str(async_result.result) if async_result.result else GENERIC_ERROR
             return TaskState(state=state, error=error)
-        return TaskState(state=state)
+        return TaskState(state=state, known=known)
 
     def health(self) -> QueueHealth:
         """Broker reachability + how many workers currently answer ping."""
@@ -114,6 +130,14 @@ class CeleryTaskQueue(TaskQueue):
                 continue
             for worker_addr, payload in reply.items():
                 if not isinstance(payload, dict):
+                    continue
+                if "error" in payload:
+                    # The worker's mcp_status handler raised: kombu answers
+                    # {'error': repr(exc)} instead of the status payload.
+                    # Surface it — an empty status would look healthy.
+                    statuses[worker_addr] = ToolStatus(
+                        startup_errors=[f"{worker_addr}: status handler error: {payload['error']}"]
+                    )
                     continue
                 statuses[worker_addr] = ToolStatus(
                     connected=list(payload.get("connected", [])),

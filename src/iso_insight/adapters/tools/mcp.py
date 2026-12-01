@@ -62,13 +62,25 @@ def _result_field(result: Any, *names: str) -> Any:
     return None
 
 
+def _block_text(block: Any) -> str:
+    """The text of one content block.
+
+    The mcp SDK returns blocks as pydantic models (``TextContent`` with a
+    ``.text`` attribute), never as dicts — plain dicts are tolerated on top.
+    """
+    text = getattr(block, "text", None)
+    if text is None and isinstance(block, dict):
+        text = block.get("text")
+    return str(text) if text is not None else ""
+
+
 def _parse_mcp_result(result: Any) -> Any:
     """Extract the tool payload: structured content first, else concatenated text blocks."""
     structured = _result_field(result, "structured_content", "structuredContent")
     if structured is not None:
         return structured
     blocks = _result_field(result, "content") or []
-    parts = [block.get("text", "") for block in blocks if isinstance(block, dict)]
+    parts = [_block_text(block) for block in blocks]
     combined = "\n".join(part for part in parts if part).strip()
     if not combined:
         return {}
@@ -307,7 +319,6 @@ class MCPToolGateway(ToolGateway):
                 raise ToolCallError(f"Narzędzie zwróciło błąd: {server}/{tool}")
             self._last_errors.pop(server, None)
             return _parse_mcp_result(result)
-        raise TransientToolCallError(f"Wywołanie narzędzia niepowodzone: {server}/{tool}")
 
     def status(self) -> ToolStatus:
         return ToolStatus(
