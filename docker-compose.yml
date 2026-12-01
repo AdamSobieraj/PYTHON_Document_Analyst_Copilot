@@ -55,7 +55,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: iso-insight-api:latest
+    # ISO_INSIGHT_IMAGE=ghcr.io/adamsobieraj/iso-insight-api:v1.2.3 selects
+    # the GHCR image built by .github/workflows/release.yml (then run
+    # `docker compose pull api worker`); the default builds locally.
+    image: ${ISO_INSIGHT_IMAGE:-iso-insight-api:latest}
     container_name: iso-insight-api
     restart: unless-stopped
     ports:
@@ -117,7 +120,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: iso-insight-api:latest
+    image: ${ISO_INSIGHT_IMAGE:-iso-insight-api:latest}
     container_name: iso-insight-worker
     restart: unless-stopped
     ports:

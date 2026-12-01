@@ -358,6 +358,28 @@ To skip the observability stack, start only the required services:
 docker compose up -d --build api worker redis-broker
 ```
 
+### Deploying from GHCR (release image)
+
+Pushing a `v*` tag triggers `.github/workflows/release.yml`, which builds
+the same image CI tests (from `uv.lock`) and pushes it to GHCR:
+
+```bash
+git tag v1.2.3 && git push origin v1.2.3
+# -> ghcr.io/adamsobieraj/iso-insight-api:v1.2.3  (plus :latest)
+```
+
+To run a prebuilt image instead of building locally, select it with
+`ISO_INSIGHT_IMAGE` and pull it (public repo — no token needed):
+
+```bash
+export ISO_INSIGHT_IMAGE=ghcr.io/adamsobieraj/iso-insight-api:v1.2.3
+docker compose pull api worker
+docker compose up -d
+```
+
+Without `ISO_INSIGHT_IMAGE`, the default `iso-insight-api:latest` is
+built locally as before (`make up`).
+
 ---
 
 ## Tracing (Langfuse)
