@@ -98,9 +98,15 @@ services:
   #    the worker runs the analyses) ─────────────────────────────────────
   # The dedicated broker is independent of the Langfuse redis above
   # (that one is password-protected and bound to 127.0.0.1:6379 on the host).
+  # redis-stack = Redis + the RedisJSON/RediSearch modules: required by
+  # langgraph-checkpoint-redis (CHECKPOINT_BACKEND=redis on the worker) —
+  # a plain redis image lacks the JSON.*/FT.* commands the saver uses.
   redis-broker:
-    image: docker.io/redis:7-alpine
-    command: ["redis-server", "--maxmemory-policy", "noeviction"]
+    image: redis/redis-stack-server:7.4.0-v8
+    # The entrypoint loads the modules; REDIS_ARGS appends server flags.
+    # Do NOT override `command` — that would bypass the module loading.
+    environment:
+      REDIS_ARGS: "--maxmemory-policy noeviction"
     container_name: iso-insight-redis-broker
     restart: unless-stopped
     ports:

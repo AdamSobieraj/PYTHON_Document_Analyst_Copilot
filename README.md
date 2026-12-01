@@ -606,12 +606,11 @@ curl http://localhost:8000/health
 
 ### Notes and limitations
 
-- Thread state (`thread_id`) lives in the worker's in-memory
-  checkpointer: it persists across consecutive tasks **within the same
-  worker process**, but is lost when the worker restarts, and with
-  several workers a thread may land on different ones. A shared (e.g.
-  Postgres) checkpointer — see Roadmap — makes it durable and
-  multi-worker safe.
+- Thread state (`thread_id`) is persisted by the checkpointer: compose
+  runs the worker with `CHECKPOINT_BACKEND=redis`, so state survives
+  worker restarts and is shared across workers (stored in the broker
+  Redis — hence the redis-stack image). `CHECKPOINT_BACKEND=memory`
+  (the default outside compose) keeps it per-process instead.
 - The worker runs tasks one at a time by design (`-c 1` / `--pool=solo`):
   each task is a full multi-LLM analysis run, and the upstream LLM / MCP
   services are the bottleneck, not CPU.
@@ -832,7 +831,7 @@ Improve by:
 Possible next steps:
 
 ```text
-1. Persistent checkpointer, for example Postgres
+1. Persistent checkpointer (done — Redis, see "Notes and limitations")
 2. Langfuse tracing (done — see "Tracing (Langfuse)")
 3. Query queue, Celery + Redis (done — see "Query (Celery + Redis)")
 4. Golden test set for ISO 20022

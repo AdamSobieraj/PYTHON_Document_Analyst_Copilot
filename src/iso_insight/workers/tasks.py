@@ -28,6 +28,7 @@ from celery.worker.control import inspect_command
 
 from iso_insight.bootstrap import build_celery_application, build_context, build_metrics
 from iso_insight.config import get_settings
+from iso_insight.pipeline.checkpoint import ensure_checkpointer_ready
 from iso_insight.pipeline.context import PipelineContext
 from iso_insight.pipeline.stages import RECURSION_LIMIT, build_workflow
 from iso_insight.pipeline.versioning import result_version
@@ -78,6 +79,9 @@ def _ensure_ready() -> PipelineContext:
         # with_checkpointer: thread state persists across worker restarts
         # (CHECKPOINT_BACKEND, default memory) — CLAUDE.md shared state.
         ctx = build_context(_settings, with_checkpointer=True, metrics=_metrics)
+        # One-time per-process checkpointer init (the redis saver creates
+        # its indexes and binds this process's loop; no-op for memory).
+        _run_async(ensure_checkpointer_ready(ctx.checkpointer))
         _ctx = ctx
     if not _mcp_started:
         _run_async(ctx.tools.start())

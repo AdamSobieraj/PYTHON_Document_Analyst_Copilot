@@ -1,8 +1,8 @@
 """Integration: thread state survives a worker restart, via the real redis-broker.
 
-Two *independent* ``RedisSaver`` instances (each = one worker process with
-its own connection) run the same thread id; if the state were kept in a
-per-process MemorySaver the second instance would not see the first run.
+Two *independent* ``AsyncRedisSaver`` instances (each = one worker process
+with its own connection) run the same thread id; if the state were kept in
+a per-process MemorySaver the second instance would not see the first run.
 Marked ``integration`` — needs the compose broker (127.0.0.1:6380).
 """
 
@@ -12,12 +12,12 @@ import uuid
 from typing import Any, cast
 
 import pytest
-from langgraph.checkpoint.redis import RedisSaver
+from langgraph.checkpoint.redis import AsyncRedisSaver
 
 from iso_insight.adapters.queue.celery_queue import CeleryTaskQueue, build_celery_app
 from iso_insight.adapters.tracing.noop import NoOpTracing
 from iso_insight.config import Settings
-from iso_insight.pipeline.checkpoint import build_checkpointer
+from iso_insight.pipeline.checkpoint import build_checkpointer, ensure_checkpointer_ready
 from iso_insight.pipeline.context import PipelineContext
 from iso_insight.pipeline.stages import RECURSION_LIMIT, build_workflow
 from iso_insight.schemas.workflow import WorkflowState
@@ -31,8 +31,8 @@ QUERY_2 = "Wymień kolejno wymagania ISO 20022 dla wiadomości pacs.002."
 
 
 def _require_broker(settings: Settings) -> None:
-    # The redis saver connects eagerly, so a missing broker would surface as a
-    # connection error rather than a skip — guard it the same way
+    # The saver connects lazily, so a missing broker would surface as a
+    # connection error mid-run rather than a skip — guard it the same way
     # test_queue_real.py does (needs `make up` / the CI compose broker).
     if CeleryTaskQueue(build_celery_app(settings)).health().broker != "up":
         pytest.skip("broker (redis) niedostępny — uruchom `make up` i powtórz")
@@ -69,13 +69,13 @@ async def _invoke(graph: Any, state: WorkflowState, thread_id: str) -> WorkflowS
         "configurable": {"thread_id": thread_id},
         "recursion_limit": RECURSION_LIMIT,
     }
-    return cast(WorkflowState, graph.ainvoke(state, config))
+    return cast(WorkflowState, await graph.ainvoke(state, config))
 
 
-def test_factory_returns_redis_saver() -> None:
+def test_factory_returns_async_redis_saver() -> None:
     settings = _redis_settings()
     _require_broker(settings)
-    assert isinstance(build_checkpointer(settings), RedisSaver)
+    assert isinstance(build_checkpointer(settings), AsyncRedisSaver)
 
 
 async def test_thread_state_survives_worker_restart(
@@ -87,6 +87,7 @@ async def test_thread_state_survives_worker_restart(
 
     # Worker process #1 runs the thread once.
     ctx1 = _worker_process(settings, fake_llm, fake_tools)
+    await ensure_checkpointer_ready(ctx1.checkpointer)
     state1 = await _invoke(build_workflow(ctx1), _initial_state(QUERY_1), thread_id)
     first_events = len(state1["audit_log"])
     assert first_events > 0
@@ -95,6 +96,7 @@ async def test_thread_state_survives_worker_restart(
     # "Restart": a brand-new saver instance (fresh connection, as a fresh
     # worker process would have) must continue the same thread.
     ctx2 = _worker_process(settings, fake_llm, fake_tools)
+    await ensure_checkpointer_ready(ctx2.checkpointer)
     state2 = await _invoke(build_workflow(ctx2), _initial_state(QUERY_2), thread_id)
 
     # A per-process MemorySaver would start the log over on the new instance;
