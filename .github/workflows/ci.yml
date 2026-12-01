@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+  security-events: write  # SARIF upload (semgrep, trivy)
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -70,3 +74,83 @@ jobs:
       - name: Broker logs on failure
         if: failure()
         run: docker logs iso-insight-redis-broker
+
+  # ── Security ──────────────────────────────────────────────────────────
+
+  # Dependency vulnerabilities (CVEs in the locked environment). pip-audit is
+  # installed ephemerally via --with, so it audits the exact locked
+  # dependencies without adding a permanent dependency (CLAUDE.md).
+  pip-audit:
+    name: dependency audit (pip-audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - run: uv run --with pip-audit pip-audit
+
+  # SAST: Semgrep OSS Python ruleset. Findings fail the job; the SARIF is
+  # uploaded to GitHub code scanning for the Security tab. uvx runs semgrep
+  # in an isolated tool env — no project dependency is added.
+  semgrep:
+    name: code scan (semgrep)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Run Semgrep
+        run: >
+          uvx semgrep scan src tests
+          --config p/python
+          --severity ERROR --severity WARNING
+          --error
+          --sarif -o semgrep.sarif
+
+      - name: Upload SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep-python
+
+  # Container image: Trivy scan of the built image (OS + library vulns,
+  # CRITICAL/HIGH). SARIF goes to code scanning as well.
+  trivy:
+    name: image scan (trivy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t iso-insight-api:ci .
+
+      - name: Trivy vulnerability scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: iso-insight-api:ci
+          format: sarif
+          output: trivy.sarif
+          severity: CRITICAL,HIGH
+          vuln-type: os,library
+          ignore-unfixed: true
+
+      - name: Upload SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy.sarif
+          category: trivy-image

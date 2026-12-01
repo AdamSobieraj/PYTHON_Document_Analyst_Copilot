@@ -1,0 +1,19 @@
+# Dependabot: proactive half of the security setup — weekly PRs for
+# vulnerable/outdated dependencies, base images and workflow actions.
+# Complements the CI scans (pip-audit / trivy), which only detect.
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
