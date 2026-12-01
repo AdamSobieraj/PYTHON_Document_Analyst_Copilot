@@ -1,5 +1,8 @@
 # ISO Insight — API (FastAPI + LangGraph + MCP)
-FROM python:3.15-slim
+# 3.14, not 3.15: zstandard (transitive via langgraph->langsmith) has no cp315
+# wheel yet and slim has no gcc, so the 3.15 build fails. Revisit when the
+# dependency tree ships cp315 wheels.
+FROM python:3.14-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
