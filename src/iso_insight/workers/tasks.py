@@ -25,6 +25,7 @@ from iso_insight.bootstrap import build_celery_application, build_context
 from iso_insight.config import get_settings
 from iso_insight.pipeline.context import PipelineContext
 from iso_insight.pipeline.stages import RECURSION_LIMIT, build_workflow
+from iso_insight.pipeline.versioning import result_version
 from iso_insight.schemas.workflow import WorkflowState
 
 logger = logging.getLogger("iso_insight.worker")
@@ -145,6 +146,9 @@ def run_query(  # type: ignore[no-untyped-def]
         "sources": [dict(source) for source in final_state.get("sources", [])],
         "audit_log": list(final_state.get("audit_log", [])),
         "thread_id": thread_id,
+        # CLAUDE.md: results are versioned — the block is computed here, at
+        # storage time, so a stored result always reports its own spec.
+        "version": result_version(ctx.settings, query).model_dump(),
     }
 
 

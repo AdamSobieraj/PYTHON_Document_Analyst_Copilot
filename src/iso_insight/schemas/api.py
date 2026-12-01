@@ -53,6 +53,23 @@ class SubmitResponse(BaseModel):
     status_url: str
 
 
+class ResultVersion(BaseModel):
+    """Identity of the run that produced a result (CLAUDE.md: versioned results).
+
+    ``spec_hash`` covers everything that changes the answer (the query,
+    the behavior-relevant settings, the prompt versions, the pipeline
+    version) — two runs with the same spec_hash are reproducible.
+    Re-processing a query creates a NEW task and a NEW result; the
+    result backend never rewrites a stored task_id, so old results are
+    kept as-is.
+    """
+
+    spec_hash: str
+    pipeline_version: str
+    prompt_versions: dict[str, int]
+    created_at: str
+
+
 class QueryResult(BaseModel):
     """The analysis result stored by the worker (returned on SUCCESS).
 
@@ -67,6 +84,7 @@ class QueryResult(BaseModel):
     sources: list[SourceOut]
     audit_log: list[dict[str, Any]]
     thread_id: str
+    version: ResultVersion
 
 
 class TaskStatusResponse(BaseModel):

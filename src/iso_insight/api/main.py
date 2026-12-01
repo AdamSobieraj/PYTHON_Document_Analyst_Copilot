@@ -22,6 +22,7 @@ from iso_insight.bootstrap import build_context, build_task_queue
 from iso_insight.config import get_settings
 from iso_insight.exceptions import QueueError, TransientQueueError
 from iso_insight.pipeline.guardrails import input_guardrails
+from iso_insight.pipeline.versioning import pipeline_version
 from iso_insight.schemas.api import QueryRequest, QueryResult, SubmitResponse, TaskStatusResponse
 
 logger = logging.getLogger("iso_insight.api")
@@ -51,7 +52,9 @@ _queue = build_task_queue(_settings, api_mode=True)
 # at the boundary, so the domain module stays tracing-free.
 _run_guard = _context.tracing.observe(name="agent.input_guard")(input_guardrails)
 
-api = FastAPI(title="ISO Insight API", version="1.0.0")
+# Single source of truth: the installed iso-insight version (no drift between
+# the API banner and the version block stored with every result).
+api = FastAPI(title="ISO Insight API", version=pipeline_version())
 router = APIRouter(prefix="/agent")
 
 

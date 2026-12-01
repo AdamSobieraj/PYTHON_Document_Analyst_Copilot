@@ -52,3 +52,9 @@ def test_run_query_task_completes_in_eager_mode(
     assert payload["audit_status"] == "ok"
     assert payload["final_answer"]
     assert payload["thread_id"] == "eager-test"
+    # CLAUDE.md: the stored result carries its version block.
+    version = payload["version"]
+    assert len(version["spec_hash"]) == 64
+    assert version["pipeline_version"]
+    assert version["prompt_versions"]
+    assert version["created_at"]
