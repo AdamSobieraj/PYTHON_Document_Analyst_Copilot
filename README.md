@@ -324,10 +324,10 @@ local run instructions.
 docker compose up -d redis-broker
 
 # worker (terminal A) — runs the analyses
-celery -A celery_app.celery_app worker --loglevel=info --pool=solo
+celery -A iso_insight.workers.tasks worker --loglevel=info --pool=prefork -c 1
 
 # API (terminal B) — submits tasks and reports status
-uvicorn iso_multiagent_api:api --reload
+uvicorn iso_insight.api.main:api --reload
 ```
 
 The API will be available at:
@@ -591,10 +591,10 @@ Prefork is not available on Windows, so the local worker runs with the
 docker compose up -d redis-broker
 
 # 2) worker (terminal A)
-celery -A celery_app.celery_app worker --loglevel=info --pool=solo
+celery -A iso_insight.workers.tasks worker --loglevel=info --pool=prefork -c 1
 
 # 3) API (terminal B)
-uvicorn iso_multiagent_api:api --port 8000
+uvicorn iso_insight.api.main:api --port 8000
 ```
 
 ### Running in Docker
@@ -611,7 +611,7 @@ curl http://localhost:8000/health
   worker restarts and is shared across workers (stored in the broker
   Redis — hence the redis-stack image). `CHECKPOINT_BACKEND=memory`
   (the default outside compose) keeps it per-process instead.
-- The worker runs tasks one at a time by design (`-c 1` / `--pool=solo`):
+- The worker runs tasks one at a time by design (`--pool=prefork -c 1`):
   each task is a full multi-LLM analysis run, and the upstream LLM / MCP
   services are the bottleneck, not CPU.
 - Task results are stored in Redis and expire after
@@ -796,8 +796,8 @@ curl http://localhost:8000/health
   `docker compose up -d redis-broker` (or point `CELERY_BROKER_URL` at your
   own Redis),
 - `"workers": 0` — the Celery worker is not running or is connected to a
-  different broker; check its log (`celery -A celery_app.celery_app worker
-  --loglevel=info --pool=solo`),
+  different broker; check its log (`celery -A iso_insight.workers.tasks
+  worker --loglevel=info --pool=prefork -c 1`),
 - the API and the worker must agree on `CELERY_BROKER_URL` /
   `CELERY_RESULT_BACKEND`.
 

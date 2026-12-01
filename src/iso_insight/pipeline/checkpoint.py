@@ -20,7 +20,8 @@ Redis backend notes:
 - Construction is cheap (lazy connection), but the owning process must
   call :func:`ensure_checkpointer_ready` once, before the first
   ``ainvoke`` — the saver creates its search indexes and binds the
-  running event loop there (its documented contract).
+  running event loop there (its documented contract) — and
+  :func:`close_checkpointer` at process shutdown, to release its client.
 """
 
 from __future__ import annotations
@@ -47,6 +48,21 @@ async def ensure_checkpointer_ready(checkpointer: BaseCheckpointSaver[Any] | Non
     setup = getattr(checkpointer, "asetup", None)
     if setup is not None:
         await setup()
+
+
+async def close_checkpointer(checkpointer: BaseCheckpointSaver[Any] | None) -> None:
+    """Per-process shutdown: release the saver's connections.
+
+    No-op for the memory backend. Only the redis saver owns an async
+    client worth closing (the base class defines no ``__aexit__``); it
+    must run on the same event loop the saver was set up on, before that
+    loop is closed.
+    """
+    if checkpointer is None:
+        return
+    aexit = getattr(checkpointer, "__aexit__", None)
+    if aexit is not None:
+        await aexit(None, None, None)
 
 
 def build_checkpointer(settings: Settings) -> BaseCheckpointSaver[Any]:

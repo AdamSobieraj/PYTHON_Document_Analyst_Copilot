@@ -69,9 +69,10 @@ def build_context(
     """Assemble every port the pipeline needs, from (cached) settings.
 
     ``with_checkpointer=True`` additionally builds the thread-state saver
-    (``CHECKPOINT_BACKEND``). The worker enables it; the API process does
-    not — the redis saver connects eagerly at construction and the API
-    must start without a broker (smoke test).
+    (``CHECKPOINT_BACKEND``). The worker enables it — thread state belongs
+    to the process that runs the workflow; the API only submits tasks and
+    reports status, so it builds no saver at all (it must start without a
+    broker: smoke test).
 
     ``metrics`` is the instance the delivery layer records on (API
     endpoints, worker task, the embedded scrape server); when omitted it

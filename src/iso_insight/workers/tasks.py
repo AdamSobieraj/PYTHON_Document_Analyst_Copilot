@@ -28,7 +28,7 @@ from celery.worker.control import inspect_command
 
 from iso_insight.bootstrap import build_celery_application, build_context, build_metrics
 from iso_insight.config import get_settings
-from iso_insight.pipeline.checkpoint import ensure_checkpointer_ready
+from iso_insight.pipeline.checkpoint import close_checkpointer, ensure_checkpointer_ready
 from iso_insight.pipeline.context import PipelineContext
 from iso_insight.pipeline.stages import RECURSION_LIMIT, build_workflow
 from iso_insight.pipeline.versioning import result_version
@@ -137,22 +137,27 @@ def run_query(  # type: ignore[no-untyped-def]
         # The result backend may be briefly unavailable; the run must go ahead.
         logger.debug("Idempotency check failed", exc_info=True)
 
-    ctx = _ensure_ready()
-    graph = _graph
-    assert graph is not None  # _ensure_ready builds it
-    config: dict[str, Any] = {
-        "configurable": {"thread_id": thread_id},
-        "recursion_limit": RECURSION_LIMIT,
-    }
-    initial_state: WorkflowState = {
-        "query": query,
-        "original_query": query,
-        "retrieval_query": query,
-        "user_id": user_id,
-        "permissions": list(permissions),
-    }
     started = time.monotonic()
     try:
+        # Setup (context, checkpointer, MCP, graph) is inside the try: it
+        # reaches the network, so a failure there (e.g. the broker
+        # restarting before this process's first task) gets the same
+        # generic error + failure metrics as a mid-run failure — no raw
+        # vendor tracebacks in the task result.
+        ctx = _ensure_ready()
+        graph = _graph
+        assert graph is not None  # _ensure_ready builds it
+        config: dict[str, Any] = {
+            "configurable": {"thread_id": thread_id},
+            "recursion_limit": RECURSION_LIMIT,
+        }
+        initial_state: WorkflowState = {
+            "query": query,
+            "original_query": query,
+            "retrieval_query": query,
+            "user_id": user_id,
+            "permissions": list(permissions),
+        }
         final_state = _invoke_graph(ctx, graph, initial_state, config, user_id, thread_id)
     except Exception:
         logger.exception("run_query failed for thread %s", thread_id)
@@ -215,6 +220,12 @@ def _teardown(**kwargs: Any) -> None:
             ctx.tracing.flush()
         except Exception:
             logger.debug("Tracing flush failed", exc_info=True)
+        # Release the checkpointer's client before the loop is closed
+        # (the redis saver owns an async client; no-op for memory).
+        try:
+            _run_async(close_checkpointer(ctx.checkpointer))
+        except Exception:
+            logger.debug("Checkpointer close failed", exc_info=True)
         _ctx = None
     _graph = None
     if _loop is not None:

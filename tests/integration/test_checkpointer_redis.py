@@ -85,21 +85,39 @@ async def test_thread_state_survives_worker_restart(
     settings = _redis_settings()
     _require_broker(settings)
 
-    # Worker process #1 runs the thread once.
+    # Two independent "worker processes" (each: its own saver/connection).
     ctx1 = _worker_process(settings, fake_llm, fake_tools)
     await ensure_checkpointer_ready(ctx1.checkpointer)
-    state1 = await _invoke(build_workflow(ctx1), _initial_state(QUERY_1), thread_id)
-    first_events = len(state1["audit_log"])
-    assert first_events > 0
-    assert state1["final_answer"]
-
-    # "Restart": a brand-new saver instance (fresh connection, as a fresh
-    # worker process would have) must continue the same thread.
     ctx2 = _worker_process(settings, fake_llm, fake_tools)
     await ensure_checkpointer_ready(ctx2.checkpointer)
-    state2 = await _invoke(build_workflow(ctx2), _initial_state(QUERY_2), thread_id)
+    saver1 = ctx1.checkpointer
+    saver2 = ctx2.checkpointer
+    assert isinstance(saver1, AsyncRedisSaver)
+    assert isinstance(saver2, AsyncRedisSaver)
 
-    # A per-process MemorySaver would start the log over on the new instance;
-    # a persisted one accumulates the events of both runs.
-    assert len(state2["audit_log"]) > first_events
-    assert state2["final_answer"]
+    try:
+        # Worker process #1 runs the thread once.
+        state1 = await _invoke(build_workflow(ctx1), _initial_state(QUERY_1), thread_id)
+        first_events = len(state1["audit_log"])
+        assert first_events > 0
+        assert state1["final_answer"]
+
+        # "Restart": the second independent instance must continue the
+        # same thread (a per-process MemorySaver would not see run #1).
+        state2 = await _invoke(build_workflow(ctx2), _initial_state(QUERY_2), thread_id)
+
+        # A per-process MemorySaver would start the log over on the new
+        # instance; a persisted one accumulates the events of both runs.
+        assert len(state2["audit_log"]) > first_events
+        assert state2["final_answer"]
+    finally:
+        # Best-effort cleanup: the broker is shared (noeviction; it also
+        # carries the Celery queue), so drop the thread instead of leaving
+        # its full checkpoint history for the TTL (24 h), and close both
+        # savers' clients (each stands for one worker process).
+        for saver in (saver1, saver2):
+            try:
+                await saver.adelete_thread(thread_id)
+                await saver.__aexit__(None, None, None)
+            except Exception:
+                pass

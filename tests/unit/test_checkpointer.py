@@ -1,21 +1,43 @@
-"""Unit: checkpointer factory — backend selection and the context default.
+"""Unit: checkpointer factory — backend selection, lifecycle helpers, context default.
 
 The redis path is covered in tests/integration (needs the compose broker);
-here only the selection logic, which must not touch the network.
+here only the selection + lifecycle-helper logic, which must not touch
+the network.
 """
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import MemorySaver
 
 from iso_insight.bootstrap import build_context
 from iso_insight.config import Settings
-from iso_insight.pipeline.checkpoint import build_checkpointer
+from iso_insight.pipeline.checkpoint import (
+    build_checkpointer,
+    close_checkpointer,
+    ensure_checkpointer_ready,
+)
 from iso_insight.pipeline.context import PipelineContext
 from tests.fakes.llm import FakeLLM
 from tests.fakes.tools import FakeToolGateway
 from tests.fakes.tracing import FakeTracing
+
+
+class _RecordingSaver(BaseCheckpointSaver[Any]):
+    """Saver stub for the lifecycle helpers: no client, no network."""
+
+    def __init__(self) -> None:
+        self.setups = 0
+        self.closes = 0
+
+    async def asetup(self) -> None:
+        self.setups += 1
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        self.closes += 1
 
 
 def test_default_backend_is_memory(settings: Settings) -> None:
@@ -64,3 +86,33 @@ def test_build_context_with_checkpointer_uses_configured_backend(
 ) -> None:
     ctx = build_context(settings, with_checkpointer=True)
     assert isinstance(ctx.checkpointer, MemorySaver)
+
+
+async def test_ensure_checkpointer_ready_none_is_noop() -> None:
+    await ensure_checkpointer_ready(None)
+
+
+async def test_ensure_checkpointer_ready_memory_saver_is_noop() -> None:
+    # MemorySaver has no asetup — the helper must not require it.
+    await ensure_checkpointer_ready(MemorySaver())
+
+
+async def test_ensure_checkpointer_ready_calls_asetup() -> None:
+    saver = _RecordingSaver()
+    await ensure_checkpointer_ready(saver)
+    assert saver.setups == 1
+
+
+async def test_close_checkpointer_none_is_noop() -> None:
+    await close_checkpointer(None)
+
+
+async def test_close_checkpointer_memory_saver_is_noop() -> None:
+    # MemorySaver (and the base class) define no __aexit__ — no-op.
+    await close_checkpointer(MemorySaver())
+
+
+async def test_close_checkpointer_closes_owners() -> None:
+    saver = _RecordingSaver()
+    await close_checkpointer(saver)
+    assert saver.closes == 1
