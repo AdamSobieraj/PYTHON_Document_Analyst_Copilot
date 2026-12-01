@@ -11,6 +11,7 @@ dependencies = [
     "langgraph",
     "langgraph-checkpoint-redis>=0.6.0",
     "mcp",
+    "prometheus-client>=0.26.0",
     "pydantic",
     "pydantic-settings",
     "python-dotenv",  # .env loading for the profiled config mechanism

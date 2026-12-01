@@ -120,6 +120,10 @@ services:
     image: iso-insight-api:latest
     container_name: iso-insight-worker
     restart: unless-stopped
+    ports:
+      # Prometheus scrape endpoint (non-sensitive counters/latencies);
+      # the API also serves /metrics on :8000.
+      - "127.0.0.1:9100:9100"
     env_file:
       - .env
     environment:

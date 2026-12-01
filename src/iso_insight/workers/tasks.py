@@ -15,28 +15,40 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Any, cast
 
 from celery.result import AsyncResult
-from celery.signals import worker_process_shutdown, worker_shutdown
+from celery.signals import (
+    worker_process_init,
+    worker_process_shutdown,
+    worker_shutdown,
+)
 from celery.worker.control import inspect_command
 
-from iso_insight.bootstrap import build_celery_application, build_context
+from iso_insight.bootstrap import build_celery_application, build_context, build_metrics
 from iso_insight.config import get_settings
 from iso_insight.pipeline.context import PipelineContext
 from iso_insight.pipeline.stages import RECURSION_LIMIT, build_workflow
 from iso_insight.pipeline.versioning import result_version
 from iso_insight.schemas.workflow import WorkflowState
+from iso_insight.workers.metrics_server import MetricsHttpServer
 
 logger = logging.getLogger("iso_insight.worker")
 
 # Kept in sync with the queue adapter's copy (the layers may not import each other).
 GENERIC_ERROR = "Analiza nie została zakończona. Spróbuj ponownie."
 
-celery_app = build_celery_application(get_settings())
+_settings = get_settings()
+celery_app = build_celery_application(_settings)
 # Alias so ``celery -A iso_insight.workers.tasks`` resolves the app
 # (the CLI looks for ``app``/``celery`` attributes on the module).
 app = celery_app
+
+# Process-wide metrics: run_query records on this instance and the
+# embedded scrape server serves it (prefork children COW-copy both).
+_metrics = build_metrics(_settings)
+_metrics_server = MetricsHttpServer(_metrics, port=_settings.worker_metrics_port)
 
 # Per-process state (prefork pool: each child process has its own copy).
 _loop: asyncio.AbstractEventLoop | None = None
@@ -65,7 +77,7 @@ def _ensure_ready() -> PipelineContext:
     if ctx is None:
         # with_checkpointer: thread state persists across worker restarts
         # (CHECKPOINT_BACKEND, default memory) — CLAUDE.md shared state.
-        ctx = build_context(with_checkpointer=True)
+        ctx = build_context(_settings, with_checkpointer=True, metrics=_metrics)
         _ctx = ctx
     if not _mcp_started:
         _run_async(ctx.tools.start())
@@ -135,15 +147,22 @@ def run_query(  # type: ignore[no-untyped-def]
         "user_id": user_id,
         "permissions": list(permissions),
     }
+    started = time.monotonic()
     try:
         final_state = _invoke_graph(ctx, graph, initial_state, config, user_id, thread_id)
     except Exception:
         logger.exception("run_query failed for thread %s", thread_id)
+        _metrics.task_duration(time.monotonic() - started)
+        _metrics.task_failed()
         raise RuntimeError(GENERIC_ERROR) from None
+
+    audit_status = str(final_state.get("audit_status") or "error")
+    _metrics.task_duration(time.monotonic() - started)
+    _metrics.task_completed(audit_status)
 
     return {
         "final_answer": str(final_state.get("final_answer", "")),
-        "audit_status": str(final_state.get("audit_status") or "error"),
+        "audit_status": audit_status,
         "confidence": float(final_state.get("confidence", 0.0)),
         "sources": [dict(source) for source in final_state.get("sources", [])],
         "audit_log": list(final_state.get("audit_log", [])),
@@ -171,9 +190,15 @@ def mcp_status(self) -> dict[str, Any]:  # type: ignore[no-untyped-def]
     }
 
 
+def _on_process_init(**kwargs: Any) -> None:
+    """One embedded metrics server per prefork child (port <= 0 disables it)."""
+    _metrics_server.start()
+
+
 def _teardown(**kwargs: Any) -> None:
-    """Shut down MCP sessions, flush tracing and close the loop (once per process)."""
+    """Shut down the metrics server, MCP sessions, flush tracing, close the loop."""
     global _loop, _ctx, _graph, _mcp_started
+    _metrics_server.stop()
     ctx = _ctx
     if _mcp_started and ctx is not None:
         try:
@@ -196,5 +221,6 @@ def _teardown(**kwargs: Any) -> None:
         _loop = None
 
 
+worker_process_init.connect(_on_process_init)
 worker_shutdown.connect(_teardown)
 worker_process_shutdown.connect(_teardown)

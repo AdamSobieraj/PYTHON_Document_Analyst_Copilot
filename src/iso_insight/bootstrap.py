@@ -11,6 +11,8 @@ from __future__ import annotations
 from celery import Celery
 
 from iso_insight.adapters.llm.openai_compatible import OpenAICompatibleLLM
+from iso_insight.adapters.metrics.noop import NoOpMetrics
+from iso_insight.adapters.metrics.prometheus import PrometheusMetrics
 from iso_insight.adapters.queue.celery_queue import (
     CeleryTaskQueue,
 )
@@ -24,6 +26,7 @@ from iso_insight.config import Settings, get_settings
 from iso_insight.pipeline.checkpoint import build_checkpointer
 from iso_insight.pipeline.context import PipelineContext
 from iso_insight.ports.llm import LLMClient
+from iso_insight.ports.metrics import Metrics
 from iso_insight.ports.queue import TaskQueue
 from iso_insight.ports.tools import ToolGateway
 from iso_insight.ports.tracing import Tracing
@@ -46,12 +49,22 @@ def build_llm(settings: Settings, tracing: Tracing) -> LLMClient:
     return OpenAICompatibleLLM(settings, tracing)
 
 
-def build_tools(settings: Settings) -> ToolGateway:
-    return MCPToolGateway(settings)
+def build_metrics(settings: Settings) -> Metrics:
+    """Runtime metrics: Prometheus when enabled, the no-op adapter otherwise."""
+    if settings.metrics_enabled:
+        return PrometheusMetrics()
+    return NoOpMetrics()
+
+
+def build_tools(settings: Settings, metrics: Metrics | None = None) -> ToolGateway:
+    return MCPToolGateway(settings, metrics)
 
 
 def build_context(
-    settings: Settings | None = None, *, with_checkpointer: bool = False
+    settings: Settings | None = None,
+    *,
+    with_checkpointer: bool = False,
+    metrics: Metrics | None = None,
 ) -> PipelineContext:
     """Assemble every port the pipeline needs, from (cached) settings.
 
@@ -59,15 +72,21 @@ def build_context(
     (``CHECKPOINT_BACKEND``). The worker enables it; the API process does
     not — the redis saver connects eagerly at construction and the API
     must start without a broker (smoke test).
+
+    ``metrics`` is the instance the delivery layer records on (API
+    endpoints, worker task, the embedded scrape server); when omitted it
+    is built from settings.
     """
     settings = settings or get_settings()
+    resolved_metrics = metrics or build_metrics(settings)
     tracing = build_tracing(settings)
     checkpointer = build_checkpointer(settings) if with_checkpointer else None
     return PipelineContext(
         settings=settings,
         llm=build_llm(settings, tracing),
-        tools=build_tools(settings),
+        tools=build_tools(settings, resolved_metrics),
         tracing=tracing,
+        metrics=resolved_metrics,
         checkpointer=checkpointer,
     )
 

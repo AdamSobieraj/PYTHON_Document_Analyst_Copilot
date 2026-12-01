@@ -15,6 +15,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from iso_insight.config import Settings
 from iso_insight.ports.llm import LLMClient
+from iso_insight.ports.metrics import Metrics
 from iso_insight.ports.tools import ToolGateway
 from iso_insight.ports.tracing import Tracing
 
@@ -27,6 +28,8 @@ class PipelineContext:
     llm: LLMClient
     tools: ToolGateway
     tracing: Tracing
+    # Runtime metrics (the no-op adapter when disabled); None = not injected.
+    metrics: Metrics | None = None
     # Thread-state saver; None = the workflow falls back to a per-process
     # MemorySaver (API process, unit tests).
     checkpointer: BaseCheckpointSaver[Any] | None = None

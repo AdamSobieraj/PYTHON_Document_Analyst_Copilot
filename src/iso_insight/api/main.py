@@ -16,10 +16,10 @@ import uuid
 from typing import Any
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from iso_insight.api.rate_limit import SlidingWindowLimiter
-from iso_insight.bootstrap import build_context, build_task_queue
+from iso_insight.bootstrap import build_context, build_metrics, build_task_queue
 from iso_insight.config import get_settings
 from iso_insight.exceptions import QueueError, TransientQueueError
 from iso_insight.pipeline.guardrails import input_guardrails
@@ -46,7 +46,10 @@ _STATUS_MAP: dict[str, str] = {
 }
 
 _settings = get_settings()
-_context = build_context()
+_metrics = build_metrics(_settings)
+# One metrics instance for the whole process: the endpoints record on it
+# and GET /metrics scrapes it.
+_context = build_context(_settings, metrics=_metrics)
 _queue = build_task_queue(_settings, api_mode=True)
 
 # The guardrails run synchronously in-process; the span is attached here,
@@ -75,9 +78,12 @@ def submit_query(payload: QueryRequest, request: Request) -> SubmitResponse:
     client_ip = request.client.host if request.client else "unknown"
     if not _rate_limiter.allow(client_ip):
         logger.warning("Rate limit exceeded for %s", client_ip)
+        _metrics.rate_limit_rejected()
         raise HTTPException(status_code=429, detail=RATE_LIMITED_DETAIL)
     guard_state = _run_guard({"query": payload.query})
     if guard_state.get("blocked"):
+        # The block reason is the fixed 3-value set (safe metric label).
+        _metrics.guardrail_blocked(str(guard_state.get("block_reason") or "unknown"))
         raise HTTPException(
             status_code=400,
             detail=str(guard_state.get("final_answer", "Zapytanie zablokowane.")),
@@ -96,6 +102,7 @@ def submit_query(payload: QueryRequest, request: Request) -> SubmitResponse:
     except TransientQueueError:
         logger.exception("Could not submit task for thread %s", thread_id)
         raise HTTPException(status_code=503, detail=BROKER_DOWN_DETAIL) from None
+    _metrics.task_submitted()
     return SubmitResponse(
         task_id=task_id,
         thread_id=thread_id,
@@ -161,6 +168,12 @@ def agent_health() -> dict[str, Any]:
         "startup_errors": startup_errors,
         "degraded": degraded,
     }
+
+
+@api.get("/metrics")
+def metrics_exposition() -> Response:
+    """Prometheus exposition of this (API) process — scraped, never pushed."""
+    return Response(content=_metrics.render(), media_type=_metrics.content_type)
 
 
 @api.get("/health")

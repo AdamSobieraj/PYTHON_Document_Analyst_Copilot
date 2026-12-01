@@ -145,6 +145,13 @@ class Settings(BaseSettings):
     # Checkpoint TTL in minutes, refreshed on read (bounds Redis growth).
     checkpoint_ttl_minutes: int = 1440
 
+    # --- runtime metrics (Prometheus) ---
+    # False = the no-op adapter (call sites stay, recording does nothing).
+    metrics_enabled: bool = True
+    # Port the worker serves /metrics on; <= 0 disables the embedded server
+    # (the API exposes GET /metrics on its own port regardless).
+    worker_metrics_port: int = 9100
+
     _mcp_servers: dict[str, MCPServerConfig] = PrivateAttr()
 
     def __init__(self, **data: Any) -> None:

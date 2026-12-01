@@ -21,6 +21,7 @@ from typing import Any
 
 from iso_insight.config import Settings
 from iso_insight.exceptions import ToolCallError, TransientToolCallError
+from iso_insight.ports.metrics import Metrics
 from iso_insight.ports.tools import ToolGateway
 from iso_insight.schemas.mcp import MCPServerConfig, ToolStatus
 
@@ -79,8 +80,9 @@ def _parse_mcp_result(result: Any) -> Any:
 class MCPToolGateway(ToolGateway):
     """One MCP session per configured server; start/stop are idempotent."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, metrics: Metrics | None = None) -> None:
         self._settings = settings
+        self._metrics = metrics
         self._sessions: dict[str, Any] = {}
         self._contexts: list[tuple[str, Any, Any]] = []
         self._owned_clients: dict[str, Any] = {}
@@ -247,7 +249,28 @@ class MCPToolGateway(ToolGateway):
         single reconnect + a single retry, so a server that drops between
         health checks answers the next query instead of staying dead until
         the worker process restarts.
+
+        A failure is counted in ``mcp_call_failures{server}`` before it is
+        raised (best-effort — the metrics never swallow the error).
         """
+        try:
+            return await self._call(server, tool, arguments, timeout=timeout)
+        except ToolCallError:
+            # ToolCallError is also the base of TransientToolCallError, so
+            # every failed call is counted exactly once, per server.
+            if self._metrics is not None:
+                self._metrics.mcp_call_failed(server)
+            raise
+
+    async def _call(
+        self,
+        server: str,
+        tool: str,
+        arguments: dict[str, Any],
+        *,
+        timeout: float | None = None,
+    ) -> Any:
+        """The retrying call loop (see :meth:`call`); failures are domain errors."""
         cfg = self._settings.mcp_servers.get(server)
         session = await self._ensure_session(server, cfg)
         for attempt in (1, 2):
