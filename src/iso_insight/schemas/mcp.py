@@ -24,7 +24,13 @@ class MCPServerConfig(BaseModel):
 
 
 class ToolStatus(BaseModel):
-    """Health of the tool gateway as seen by one process (worker)."""
+    """Health of the tool gateway as seen by one process (worker).
+
+    ``degraded`` maps a connected server to its last tool-call error —
+    an honest signal that the session exists but its last call failed
+    (it is cleared by the next successful call).
+    """
 
     connected: list[str] = Field(default_factory=list)
     startup_errors: list[str] = Field(default_factory=list)
+    degraded: dict[str, str] = Field(default_factory=dict)

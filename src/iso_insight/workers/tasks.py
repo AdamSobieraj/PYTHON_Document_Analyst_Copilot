@@ -156,11 +156,16 @@ def run_query(  # type: ignore[no-untyped-def]
 def mcp_status(self) -> dict[str, Any]:  # type: ignore[no-untyped-def]
     """Plain-dict MCP tool status, aggregated by the queue adapter on /agent/health."""
     if _ctx is None:
-        return {"connected": [], "startup_errors": ["worker nie zainicjalizowany"]}
+        return {
+            "connected": [],
+            "startup_errors": ["worker nie zainicjalizowany"],
+            "degraded": {},
+        }
     status = _ctx.tools.status()
     return {
         "connected": list(status.connected),
         "startup_errors": list(status.startup_errors),
+        "degraded": dict(status.degraded),
     }
 
 

@@ -35,6 +35,9 @@ async def test_start_never_raises_and_status_is_well_formed(gateway: ToolGateway
     assert isinstance(status, ToolStatus)
     assert isinstance(status.connected, list)
     assert isinstance(status.startup_errors, list)
+    # degraded: server -> last tool-call error (empty when everything is fine)
+    assert isinstance(status.degraded, dict)
+    assert all(isinstance(k, str) and isinstance(v, str) for k, v in status.degraded.items())
 
 
 async def test_call_without_session_raises_tool_call_error(gateway: ToolGateway) -> None:

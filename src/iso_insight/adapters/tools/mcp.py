@@ -3,7 +3,10 @@
 Implements the :class:`~iso_insight.ports.tools.ToolGateway` port over
 the ``mcp`` SDK. Startup is best-effort per server: a failing server is
 recorded in ``ToolStatus.startup_errors`` and the workflow degrades to
-the sources that did load. Tool-call failures are mapped onto the
+the sources that did load. A session that dies later is re-established
+on the next call (one reconnect + one retry), and servers whose last
+tool call failed are reported in ``ToolStatus.degraded`` instead of
+pretending to be healthy. Tool-call failures are mapped onto the
 domain exceptions (``TransientToolCallError`` for timeouts and
 transport errors, ``ToolCallError`` for permanent ones).
 """
@@ -82,6 +85,7 @@ class MCPToolGateway(ToolGateway):
         self._contexts: list[tuple[str, Any, Any]] = []
         self._owned_clients: dict[str, Any] = {}
         self._startup_errors: list[str] = []
+        self._last_errors: dict[str, str] = {}
 
     async def start(self) -> None:
         """Open a session to every configured server; failures are collected, not raised."""
@@ -173,6 +177,62 @@ class MCPToolGateway(ToolGateway):
             self._sessions.pop(server_name, None)
         self._owned_clients.clear()
 
+    async def _ensure_session(self, server: str, cfg: MCPServerConfig | None) -> Any:
+        """The live session for ``server``, reconnecting once when it is missing."""
+        session = self._sessions.get(server)
+        if session is not None:
+            return session
+        if cfg is None:
+            raise ToolCallError(f"Serwer MCP niedostępny: {server}")
+        if not await self._try_start(server, cfg):
+            self._mark_degraded(server, "sesja niedostępna, reconnect nieudany")
+            raise ToolCallError(f"Serwer MCP niedostępny: {server}")
+        return self._sessions[server]
+
+    async def _recover(self, server: str, cfg: MCPServerConfig | None, error: str) -> Any:
+        """A call failed: tear the dead session down, reconnect, return the new one."""
+        self._mark_degraded(server, error)
+        if cfg is None:
+            raise ToolCallError(f"Serwer MCP niedostępny: {server}")
+        await self._drop_one(server)
+        if not await self._try_start(server, cfg):
+            self._mark_degraded(server, f"reconnect nieudany po: {error}")
+            raise ToolCallError(f"Serwer MCP niedostępny: {server}")
+        return self._sessions[server]
+
+    async def _drop_one(self, server_name: str) -> None:
+        """Tear down one server's client context + session (if present)."""
+        for i, (name, client_cm, session) in enumerate(self._contexts):
+            if name == server_name:
+                self._contexts.pop(i)
+                await self._teardown_one(server_name, client_cm, session)
+                break
+        self._sessions.pop(server_name, None)
+
+    async def _try_start(self, server_name: str, cfg: MCPServerConfig) -> bool:
+        """One startup attempt in a child task (same cancel-scope isolation as start())."""
+        if ClientSession is None or streamable_http_client is None or sse_client is None:
+            return False
+        task = asyncio.create_task(
+            self._start_one(server_name, cfg), name=f"mcp-reconnect-{server_name}"
+        )
+        try:
+            await asyncio.wait_for(task, timeout=cfg.timeout)
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if current is not None and current.cancelling() > 0:
+                # Cancelled from outside (shutdown, test teardown) — propagate.
+                task.cancel()
+                raise
+            return False
+        except BaseException:
+            logger.debug("MCP reconnect failed: %s", server_name, exc_info=True)
+            return False
+        return server_name in self._sessions
+
+    def _mark_degraded(self, server: str, error: str) -> None:
+        self._last_errors[server] = error
+
     async def call(
         self,
         server: str,
@@ -181,28 +241,47 @@ class MCPToolGateway(ToolGateway):
         *,
         timeout: float | None = None,
     ) -> Any:
-        """Call one tool on one server and return its parsed payload."""
-        session = self._sessions.get(server)
-        if session is None:
-            raise ToolCallError(f"Serwer MCP niedostępny: {server}")
-        try:
-            result = await asyncio.wait_for(session.call_tool(tool, arguments), timeout=timeout)
-        except TimeoutError as exc:
-            raise TransientToolCallError(f"Timeout wywołania narzędzia: {server}/{tool}") from exc
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            # The workflow degrades to "no sources" on any tool failure — a single
-            # transient mapping keeps callers simple (CLAUDE.md: retry keys off TransientError).
-            raise TransientToolCallError(
-                f"Wywołanie narzędzia niepowodzone: {server}/{tool}: {exc}"
-            ) from exc
-        if _result_field(result, "isError", "is_error"):
-            raise ToolCallError(f"Narzędzie zwróciło błąd: {server}/{tool}")
-        return _parse_mcp_result(result)
+        """Call one tool on one server and return its parsed payload.
+
+        A dead session (missing, timed out, or failed mid-call) triggers a
+        single reconnect + a single retry, so a server that drops between
+        health checks answers the next query instead of staying dead until
+        the worker process restarts.
+        """
+        cfg = self._settings.mcp_servers.get(server)
+        session = await self._ensure_session(server, cfg)
+        for attempt in (1, 2):
+            try:
+                result = await asyncio.wait_for(session.call_tool(tool, arguments), timeout=timeout)
+            except asyncio.CancelledError:
+                raise
+            except TimeoutError as exc:
+                if attempt == 2:
+                    self._mark_degraded(server, f"timeout wywołania ({timeout}s)")
+                    raise TransientToolCallError(
+                        f"Timeout wywołania narzędzia: {server}/{tool}"
+                    ) from exc
+                session = await self._recover(server, cfg, f"timeout wywołania ({timeout}s)")
+                continue
+            except Exception as exc:
+                # The workflow degrades to "no sources" on any tool failure — a single
+                # transient mapping keeps callers simple (CLAUDE.md: retry keys off TransientError).
+                if attempt == 2:
+                    self._mark_degraded(server, str(exc))
+                    raise TransientToolCallError(
+                        f"Wywołanie narzędzia niepowodzone: {server}/{tool}: {exc}"
+                    ) from exc
+                session = await self._recover(server, cfg, str(exc))
+                continue
+            if _result_field(result, "isError", "is_error"):
+                raise ToolCallError(f"Narzędzie zwróciło błąd: {server}/{tool}")
+            self._last_errors.pop(server, None)
+            return _parse_mcp_result(result)
+        raise TransientToolCallError(f"Wywołanie narzędzia niepowodzone: {server}/{tool}")
 
     def status(self) -> ToolStatus:
         return ToolStatus(
             connected=sorted(self._sessions),
             startup_errors=list(self._startup_errors),
+            degraded=dict(self._last_errors),
         )

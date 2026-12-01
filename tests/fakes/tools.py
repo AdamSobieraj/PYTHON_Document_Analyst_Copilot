@@ -19,6 +19,7 @@ class FakeToolGateway(ToolGateway):
     def __init__(self, sessions: dict[str, Any] | None = None) -> None:
         self.sessions: dict[str, Any] = dict(sessions or {})
         self.startup_errors: list[str] = []
+        self.degraded: dict[str, str] = {}
         self.calls: list[dict[str, Any]] = []
         self.started = False
         self.stopped = False
@@ -51,4 +52,5 @@ class FakeToolGateway(ToolGateway):
         return ToolStatus(
             connected=sorted(self.sessions),
             startup_errors=list(self.startup_errors),
+            degraded=dict(self.degraded),
         )

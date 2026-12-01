@@ -144,17 +144,22 @@ def agent_health() -> dict[str, Any]:
         raise HTTPException(status_code=503, detail=str(exc)) from None
     connected: list[str] = []
     startup_errors: list[str] = []
+    degraded: dict[str, str] = {}
     for status in statuses.values():
         for name in status.connected:
             if name not in connected:
                 connected.append(name)
         startup_errors.extend(status.startup_errors)
-    healthy = bool(connected) and not startup_errors
+        degraded.update(status.degraded)
+    # Honest status: a server whose last tool call failed is degraded even
+    # if its session is still open.
+    healthy = bool(connected) and not startup_errors and not degraded
     return {
         "status": "ok" if healthy else "degraded",
         "workers": len(statuses),
         "connected": connected,
         "startup_errors": startup_errors,
+        "degraded": degraded,
     }
 
 
