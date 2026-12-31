@@ -225,15 +225,28 @@ jobs:
   # SonarQube: CONDITIONAL — runs only when the repo has a SONAR_HOST_URL
   # variable and a SONAR_TOKEN secret (Settings > Secrets and variables >
   # Actions). The quality gate is enforced server-side.
+  # NOTE: the secrets context is not allowed in job-level `if:` conditions
+  # (GitHub forbids it), so token presence is checked at runtime and the
+  # scan step is skipped when the secret is unset.
   sonarqube:
     name: SonarQube analysis
-    if: vars.SONAR_HOST_URL != '' && secrets.SONAR_TOKEN != ''
+    if: vars.SONAR_HOST_URL != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
+      - name: Skip when SONAR_TOKEN is not set
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [ -z "$SONAR_TOKEN" ]; then
+            echo "::notice::SONAR_TOKEN is not set — skipping SonarQube analysis."
+            echo "SONAR_SKIP=true" >> "$GITHUB_ENV"
+          fi
+
       - name: SonarQube scan
+        if: env.SONAR_SKIP != 'true'
         uses: SonarSource/sonarqube-scan@v7
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
