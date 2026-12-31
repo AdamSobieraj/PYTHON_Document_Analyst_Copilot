@@ -16,6 +16,13 @@ WORKDIR /app
 # uv first: its layer caches until the base image changes.
 RUN pip install --no-cache-dir uv
 
+# python:3.14-slim still ships setuptools (deprecated upstream). Nothing in
+# this image needs it — uv builds wheels in isolated build envs and no
+# dependency imports pkg_resources — and Trivy flags its CVEs (PackageIndex
+# path traversal, MANIFEST.in bypass). Remove it so the scan is clean.
+# `|| true` keeps the build working if a future base image drops it.
+RUN pip uninstall -y setuptools || true
+
 # Lockfile-driven install: `uv sync --frozen` pins EXACTLY the locked
 # versions (no re-resolution), so the image is the same environment CI
 # tests and pip-audit audits. The lock must stay in sync with pyproject —

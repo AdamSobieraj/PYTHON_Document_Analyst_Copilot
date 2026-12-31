@@ -100,7 +100,23 @@ jobs:
         with:
           enable-cache: true
 
-      - run: uv run --with pip-audit pip-audit
+      # orjson is a transitive dependency (langgraph-sdk, langsmith,
+      # langgraph-checkpoint-redis) with no drop-in replacement. All four
+      # advisories below have NO fixed release (OSV: fixed = null), and
+      # 3.13.0 is the latest on PyPI (checked 2026-12-31):
+      #   PYSEC-2026-4403  hash-collision key substitution in orjson.loads()
+      #   PYSEC-2026-4404  heap overflow in orjson.dumps() (strs then numbers)
+      #   PYSEC-2026-4405  use-after-free in orjson.loads() (released memoryview)
+      #   PYSEC-2026-4406  heap overflow in orjson.dumps() (nested arrays)
+      # We ignore them explicitly rather than disable the gate; REMOVE each
+      # line once orjson ships a fix, then `uv lock --upgrade-package orjson`.
+      - name: Audit locked dependencies
+        run: |
+          uv run --with pip-audit pip-audit \
+            --ignore-vuln PYSEC-2026-4403 \
+            --ignore-vuln PYSEC-2026-4404 \
+            --ignore-vuln PYSEC-2026-4405 \
+            --ignore-vuln PYSEC-2026-4406
 
   # SAST: Semgrep OSS Python ruleset. Findings fail the job; the SARIF is
   # uploaded to GitHub code scanning for the Security tab. uvx runs semgrep
@@ -158,6 +174,17 @@ jobs:
           severity: CRITICAL,HIGH
           vuln-type: os,library
           ignore-unfixed: true
+          # RUSTSEC-2023-0071 (CVE-2023-49092, "Marvin Attack"): timing
+          # side-channel in the RustCrypto `rsa` crate, detected inside the
+          # statically linked upstream-built `uv`/`uvx` binaries. uv is only
+          # used here as a package manager (uv sync/run) and never performs
+          # RSA private-key operations, so the side-channel has no reachable
+          # attack surface; we cannot bump the crate ourselves. Remove once
+          # astral-sh ships uv with rsa >= 0.10.0.
+          ignored-vuls: |
+            RUSTSEC-2023-0071
+            GHSA-c38w-74pg-36hr
+            CVE-2023-49092
 
       - name: Upload SARIF
         if: always()
