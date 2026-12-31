@@ -198,3 +198,48 @@ jobs:
       - name: Stop container
         if: always()
         run: docker stop -t 5 api-smoke || true
+
+  # Secrets scan: gitleaks over the FULL git history (fetch-depth: 0).
+  # --redact masks any detected values so they are not echoed into logs.
+  gitleaks:
+    name: secrets scan (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install gitleaks
+        run: |
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o /tmp/gitleaks.tar.gz
+          # Verify the download against the checksum published on the
+          # release page — a corrupted or tampered binary must never run.
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tar.gz' | sha256sum --check -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          sudo install /tmp/gitleaks /usr/local/bin/gitleaks
+
+      - name: Scan commit history for secrets
+        run: gitleaks detect --source . --redact --no-banner --verbose --exit-code 1
+
+  # SonarQube: CONDITIONAL — runs only when the repo has a SONAR_HOST_URL
+  # variable and a SONAR_TOKEN secret (Settings > Secrets and variables >
+  # Actions). The quality gate is enforced server-side.
+  sonarqube:
+    name: SonarQube analysis
+    if: vars.SONAR_HOST_URL != '' && secrets.SONAR_TOKEN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: SonarQube scan
+        uses: SonarSource/sonarqube-scan@v7
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
+        with:
+          args: >
+            -Dsonar.projectKey=iso-insight-api
+            -Dsonar.projectName=ISO Insight API
+            -Dsonar.sources=src

@@ -1,0 +1,13 @@
+# gitleaks configuration for this repo (auto-discovered by
+# `gitleaks detect --source .`).
+#
+# Default gitleaks rules are kept intact; the only exception is the
+# CHANGEME development placeholder in docker-compose.yml (a local-dev
+# compose file, not a production artifact). The allowlist matches that
+# exact dummy hex value — a real key in docker-compose.yml (or anywhere
+# else) would still be flagged and still fail CI.
+[[allowlists]]
+id = "compose-dev-placeholder"
+description = "CHANGEME placeholder ENCRYPTION_KEY in docker-compose.yml — a fixed dev dummy value, not a real secret"
+paths = ['''docker-compose\.yml$''']
+regexes = ['''9f8e7d6c5b4a39281706f5e4d3c2b1a0.*''']
